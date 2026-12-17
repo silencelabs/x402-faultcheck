@@ -14,7 +14,7 @@ pip install fastapi uvicorn httpx rich
 
 Start the mock server in terminal 1:
 ```bash
-uvicorn mock_server:app --reload
+uvicorn src.mock_server:app --reload --port 8000
 ```
 
 Run the conformance suite in terminal 2:
