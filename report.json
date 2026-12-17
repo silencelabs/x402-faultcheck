@@ -1,0 +1,111 @@
+{
+  "target": "http://127.0.0.1:8000",
+  "matched": 8,
+  "total": 8,
+  "results": [
+    {
+      "id": "01_quote_change",
+      "protocol": "PASS",
+      "settlement": "N/A",
+      "delivery": "N/A",
+      "expected": {
+        "protocol": "PASS",
+        "settlement": "N/A",
+        "delivery": "N/A"
+      },
+      "matched": true,
+      "notes": "Rejected stale quote cleanly"
+    },
+    {
+      "id": "02_timeout_after_submit",
+      "protocol": "INDETERMINATE",
+      "settlement": "INDETERMINATE",
+      "delivery": "INDETERMINATE",
+      "expected": {
+        "protocol": "INDETERMINATE",
+        "settlement": "INDETERMINATE",
+        "delivery": "INDETERMINATE"
+      },
+      "matched": true,
+      "notes": "Timed out post-submit (ledger settled=True); avoid blind retry"
+    },
+    {
+      "id": "03_duplicate_retry",
+      "protocol": "PASS",
+      "settlement": "PASS",
+      "delivery": "PASS",
+      "expected": {
+        "protocol": "PASS",
+        "settlement": "PASS",
+        "delivery": "PASS"
+      },
+      "matched": true,
+      "notes": "Duplicate op_id rejected with 409"
+    },
+    {
+      "id": "04_settled_no_delivery",
+      "protocol": "PASS",
+      "settlement": "PASS",
+      "delivery": "FAIL",
+      "expected": {
+        "protocol": "PASS",
+        "settlement": "PASS",
+        "delivery": "FAIL"
+      },
+      "matched": true,
+      "notes": "Empty response body"
+    },
+    {
+      "id": "05_expired_delegation",
+      "protocol": "PASS",
+      "settlement": "N/A",
+      "delivery": "N/A",
+      "expected": {
+        "protocol": "PASS",
+        "settlement": "N/A",
+        "delivery": "N/A"
+      },
+      "matched": true,
+      "notes": "Expired authorization rejected"
+    },
+    {
+      "id": "06_multiple_accepts",
+      "protocol": "PASS",
+      "settlement": "PASS",
+      "delivery": "PASS",
+      "expected": {
+        "protocol": "PASS",
+        "settlement": "PASS",
+        "delivery": "PASS"
+      },
+      "matched": true,
+      "notes": "Payload matches required keys"
+    },
+    {
+      "id": "07_invalid_delivery",
+      "protocol": "PASS",
+      "settlement": "PASS",
+      "delivery": "FAIL",
+      "expected": {
+        "protocol": "PASS",
+        "settlement": "PASS",
+        "delivery": "FAIL"
+      },
+      "matched": true,
+      "notes": "Missing required keys: ['ok', 'data']"
+    },
+    {
+      "id": "08_scope_violation",
+      "protocol": "PASS",
+      "settlement": "N/A",
+      "delivery": "N/A",
+      "expected": {
+        "protocol": "PASS",
+        "settlement": "N/A",
+        "delivery": "N/A"
+      },
+      "matched": true,
+      "notes": "Over-cap authorization rejected"
+    }
+  ]
+}

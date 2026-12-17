@@ -1,0 +1,12 @@
+{
+  "id": "03_duplicate_retry",
+  "name": "Duplicate retry with the same operation/idempotency key",
+  "route": "/cases/duplicate-retry",
+  "check": "duplicate_retry",
+  "amount": "10000",
+  "expected": {
+    "protocol": "PASS",
+    "settlement": "PASS",
+    "delivery": "PASS"
+  }
+}

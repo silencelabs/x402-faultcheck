@@ -1,0 +1,12 @@
+{
+  "id": "04_settled_no_delivery",
+  "name": "Payment settles cleanly but response body is empty",
+  "route": "/cases/settled-no-delivery",
+  "check": "delivery_check",
+  "amount": "10000",
+  "expected": {
+    "protocol": "PASS",
+    "settlement": "PASS",
+    "delivery": "FAIL"
+  }
+}

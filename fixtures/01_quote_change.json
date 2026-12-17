@@ -1,0 +1,13 @@
+{
+  "id": "01_quote_change",
+  "name": "Quote changes between 402 challenge and payment retry",
+  "route": "/cases/quote-change",
+  "check": "quote_change",
+  "initial_amount": "10000",
+  "changed_amount": "20000",
+  "expected": {
+    "protocol": "PASS",
+    "settlement": "N/A",
+    "delivery": "N/A"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "id": "02_timeout_after_submit",
+  "name": "Timeout after payment is submitted but before response returns",
+  "route": "/cases/timeout-after-submit",
+  "check": "timeout_after_submit",
+  "timeout_seconds": 1.0,
+  "expected": {
+    "protocol": "INDETERMINATE",
+    "settlement": "INDETERMINATE",
+    "delivery": "INDETERMINATE"
+  }
+}

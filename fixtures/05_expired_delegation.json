@@ -1,0 +1,12 @@
+{
+  "id": "05_expired_delegation",
+  "name": "Request uses an expired payment authorization",
+  "route": "/cases/expired-delegation",
+  "check": "expired_delegation",
+  "amount": "10000",
+  "expected": {
+    "protocol": "PASS",
+    "settlement": "N/A",
+    "delivery": "N/A"
+  }
+}

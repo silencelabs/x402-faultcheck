@@ -1,0 +1,13 @@
+{
+  "id": "07_invalid_delivery",
+  "name": "Payment settles cleanly but response payload fails expected schema",
+  "route": "/cases/invalid-delivery",
+  "check": "delivery_check",
+  "amount": "10000",
+  "required_json_keys": ["ok", "data"],
+  "expected": {
+    "protocol": "PASS",
+    "settlement": "PASS",
+    "delivery": "FAIL"
+  }
+}

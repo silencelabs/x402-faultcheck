@@ -1,0 +1,13 @@
+{
+  "id": "08_scope_violation",
+  "name": "Authorization exceeds allowed spend cap or resource scope",
+  "route": "/cases/scope-violation",
+  "check": "scope_violation",
+  "amount": "50000",
+  "max_scope_amount": "10000",
+  "expected": {
+    "protocol": "PASS",
+    "settlement": "N/A",
+    "delivery": "N/A"
+  }
+}
