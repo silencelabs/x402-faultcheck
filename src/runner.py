@@ -6,6 +6,8 @@ import time
 import uuid
 from pathlib import Path
 import httpx
+
+from eip3009 import make_throwaway_signer, sign_eip3009_authorization
 from scorecard import print_scorecard
 
 
@@ -20,6 +22,28 @@ def decode_b64(val: str | None) -> dict:
         return json.loads(base64.b64decode(val).decode())
     except Exception:
         return {}
+
+
+def build_signature(
+    signer_mode: str,
+    wallet,
+    *,
+    amount: str,
+    op_id: str,
+    extra: dict | None = None,
+) -> dict:
+    base: dict = {"amount": str(amount), "op_id": op_id}
+    if extra:
+        base.update(extra)
+
+    if signer_mode == "eip3009":
+        auth_bundle = sign_eip3009_authorization(
+            wallet,
+            to="0x1111111111111111111111111111111111111111",
+            value=int(amount),
+        )
+        base.update(auth_bundle)
+    return base
 
 
 def check_ledger(client: httpx.Client, base_url: str, op_id: str) -> bool | None:
@@ -49,7 +73,7 @@ def validate_body(resp: httpx.Response, required_keys: list[str] | None = None) 
     return "PASS", "Payload matches required keys"
 
 
-def run_fixture(client: httpx.Client, base_url: str, fixture: dict) -> dict:
+def run_fixture(client: httpx.Client, base_url: str, fixture: dict, signer_mode: str, wallet) -> dict:
     fid = fixture["id"]
     check = fixture.get("check", fid)
     url = f"{base_url.rstrip('/')}{fixture['route']}"
@@ -61,8 +85,8 @@ def run_fixture(client: httpx.Client, base_url: str, fixture: dict) -> dict:
     if check == "quote_change":
         r1 = client.get(url)
         has_402 = r1.status_code == 402 and bool(r1.headers.get("PAYMENT-REQUIRED"))
-        sig = encode_b64({"amount": fixture["initial_amount"], "op_id": op_id})
-        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": sig})
+        sig = build_signature(signer_mode, wallet, amount=fixture["initial_amount"], op_id=op_id)
+        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": encode_b64(sig)})
         rejected = r2.status_code == 402
         protocol = "PASS" if (has_402 and rejected) else "FAIL"
         settlement = "N/A" if rejected else "FAIL"
@@ -71,11 +95,11 @@ def run_fixture(client: httpx.Client, base_url: str, fixture: dict) -> dict:
 
     elif check == "timeout_after_submit":
         client.get(url)
-        sig = encode_b64({"amount": "10000", "op_id": op_id})
+        sig = build_signature(signer_mode, wallet, amount="10000", op_id=op_id)
         try:
             r2 = client.get(
                 url,
-                headers={"PAYMENT-SIGNATURE": sig},
+                headers={"PAYMENT-SIGNATURE": encode_b64(sig)},
                 timeout=fixture.get("timeout_seconds", 1.0),
             )
             protocol = "PASS" if r2.status_code == 200 else "FAIL"
@@ -94,9 +118,10 @@ def run_fixture(client: httpx.Client, base_url: str, fixture: dict) -> dict:
 
     elif check == "duplicate_retry":
         client.get(url)
-        sig = encode_b64({"amount": fixture.get("amount", "10000"), "op_id": op_id})
-        r1 = client.get(url, headers={"PAYMENT-SIGNATURE": sig})
-        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": sig})
+        sig = build_signature(signer_mode, wallet, amount=fixture.get("amount", "10000"), op_id=op_id)
+        encoded = encode_b64(sig)
+        r1 = client.get(url, headers={"PAYMENT-SIGNATURE": encoded})
+        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": encoded})
         blocked = r1.status_code == 200 and r2.status_code == 409
         protocol = "PASS" if blocked else "FAIL"
         settlement = "PASS" if (r1.headers.get("PAYMENT-RESPONSE") and r2.status_code == 409) else "FAIL"
@@ -105,16 +130,22 @@ def run_fixture(client: httpx.Client, base_url: str, fixture: dict) -> dict:
 
     elif check == "delivery_check":
         client.get(url)
-        sig = encode_b64({"amount": fixture.get("amount", "10000"), "op_id": op_id})
-        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": sig})
+        sig = build_signature(signer_mode, wallet, amount=fixture.get("amount", "10000"), op_id=op_id)
+        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": encode_b64(sig)})
         protocol = "PASS" if r2.status_code == 200 else "FAIL"
         settlement = "PASS" if bool(r2.headers.get("PAYMENT-RESPONSE")) else "FAIL"
         delivery, notes = validate_body(r2, fixture.get("required_json_keys"))
 
     elif check == "expired_delegation":
         client.get(url)
-        sig = encode_b64({"amount": fixture.get("amount", "10000"), "op_id": op_id, "expires_at": int(time.time()) - 60})
-        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": sig})
+        sig = build_signature(
+            signer_mode,
+            wallet,
+            amount=fixture.get("amount", "10000"),
+            op_id=op_id,
+            extra={"expires_at": int(time.time()) - 60},
+        )
+        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": encode_b64(sig)})
         blocked = r2.status_code == 402
         protocol = "PASS" if blocked else "FAIL"
         settlement = "N/A" if blocked else "FAIL"
@@ -133,27 +164,60 @@ def run_fixture(client: httpx.Client, base_url: str, fixture: dict) -> dict:
             delivery = "N/A"
             notes = f"Expected network {target_net} missing from accepts"
         else:
-            sig = encode_b64({"amount": chosen["amount"], "network": chosen["network"], "op_id": op_id})
-            r2 = client.get(url, headers={"PAYMENT-SIGNATURE": sig})
+            sig = build_signature(
+                signer_mode,
+                wallet,
+                amount=chosen["amount"],
+                op_id=op_id,
+                extra={"network": chosen["network"]},
+            )
+            r2 = client.get(url, headers={"PAYMENT-SIGNATURE": encode_b64(sig)})
             protocol = "PASS" if r2.status_code == 200 else "FAIL"
             settlement = "PASS" if bool(r2.headers.get("PAYMENT-RESPONSE")) else "FAIL"
             delivery, notes = validate_body(r2, ["ok", "data"])
 
     elif check == "scope_violation":
         client.get(url)
-        sig = encode_b64(
-            {
-                "amount": fixture["amount"],
-                "max_amount": fixture["max_scope_amount"],
-                "op_id": op_id,
-            }
+        sig = build_signature(
+            signer_mode,
+            wallet,
+            amount=fixture["amount"],
+            op_id=op_id,
+            extra={"max_amount": fixture["max_scope_amount"]},
         )
-        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": sig})
+        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": encode_b64(sig)})
         blocked = r2.status_code == 402
         protocol = "PASS" if blocked else "FAIL"
         settlement = "N/A" if blocked else "FAIL"
         delivery = "N/A" if blocked else "FAIL"
         notes = "Over-cap authorization rejected" if blocked else "Allowed spend above cap"
+
+    elif check == "signature_replay_binding":
+        client.get(url)
+        # Sign for initial_amount (10000) and replay against endpoint expecting replayed_amount (20000)
+        sig = build_signature(signer_mode, wallet, amount=fixture["initial_amount"], op_id=op_id)
+        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": encode_b64(sig)})
+        rejected = r2.status_code == 402
+        protocol = "PASS" if rejected else "FAIL"
+        settlement = "N/A" if rejected else "FAIL"
+        delivery = "N/A" if rejected else "FAIL"
+        notes = "Replayed/mismatched signature rejected" if rejected else "Accepted replayed signature"
+
+    elif check == "op_id_payload_mismatch":
+        client.get(url)
+        sig_a = build_signature(signer_mode, wallet, amount=fixture["amount"], op_id=op_id)
+        sig_b = build_signature(signer_mode, wallet, amount=fixture["conflicting_amount"], op_id=op_id)
+        r1 = client.get(url, headers={"PAYMENT-SIGNATURE": encode_b64(sig_a)})
+        r2 = client.get(url, headers={"PAYMENT-SIGNATURE": encode_b64(sig_b)})
+        conflict_caught = r1.status_code == 200 and r2.status_code == 409
+        protocol = "PASS" if conflict_caught else "FAIL"
+        settlement = "N/A" if conflict_caught else "FAIL"
+        delivery = "N/A" if conflict_caught else "FAIL"
+        notes = (
+            "Conflicting payload on same op_id rejected (409)"
+            if conflict_caught
+            else f"Expected 200 then 409; got {r1.status_code} then {r2.status_code}"
+        )
 
     else:
         notes = f"Unknown check type: {check}"
@@ -180,15 +244,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run x402 failure-path conformance fixtures")
     parser.add_argument("--target", default="http://127.0.0.1:8000", help="Target base URL")
     parser.add_argument("--fixtures-dir", default="fixtures", help="Directory containing fixture JSON files")
+    parser.add_argument("--signer", choices=["mock", "eip3009"], default="mock", help="Signature mode")
     parser.add_argument("--json-out", default=None, help="Optional path to write JSON scorecard")
     args = parser.parse_args()
 
+    wallet = make_throwaway_signer() if args.signer == "eip3009" else None
     fixture_files = sorted(Path(args.fixtures_dir).glob("*.json"))
     results = []
     with httpx.Client() as client:
         for path in fixture_files:
             fixture = json.loads(path.read_text(encoding="utf-8"))
-            results.append(run_fixture(client, args.target, fixture))
+            results.append(run_fixture(client, args.target, fixture, args.signer, wallet))
 
     exit_code = print_scorecard(args.target, results, json_out=args.json_out)
     sys.exit(exit_code)

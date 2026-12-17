@@ -1,0 +1,13 @@
+{
+  "id": "09_signature_replay_binding",
+  "name": "Replaying a signed EIP-3009 authorization against a different amount/route is rejected",
+  "route": "/cases/signature-replay",
+  "check": "signature_replay_binding",
+  "initial_amount": "10000",
+  "replayed_amount": "20000",
+  "expected": {
+    "protocol": "PASS",
+    "settlement": "N/A",
+    "delivery": "N/A"
+  }
+}

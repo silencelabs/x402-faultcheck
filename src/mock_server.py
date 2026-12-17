@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import time
 import uuid
 from fastapi import FastAPI, Header, Response
 from fastapi.routing import APIRoute
 
+from src.eip3009 import verify_eip3009_authorization
+
 app = FastAPI(title="x402-faultcheck mock server")
 
-# Keyed by op_id for unambiguous correlation across retries/timeouts
 SETTLED_BY_OP: dict[str, dict] = {}
-SEEN_OPS: set[str] = set()
+SEEN_OPS: dict[str, str] = {}  # op_id -> payload_digest
+USED_NONCES: set[str] = set()
 
 
 def b64_encode(obj: dict) -> str:
@@ -25,7 +28,14 @@ def b64_decode(val: str | None) -> dict:
     try:
         return json.loads(base64.b64decode(val).decode())
     except Exception:
-        return {"raw": val}
+        return {}
+
+
+def canonical_digest(obj: dict) -> str:
+    # Exclude transient op_id wrapper if present when comparing semantic payload
+    semantic = {k: v for k, v in obj.items() if k != "op_id"}
+    raw = json.dumps(semantic, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(raw).hexdigest()
 
 
 def record_settlement(op_id: str, amount: str, network: str = "eip155:84532") -> str:
@@ -62,6 +72,30 @@ def payment_required_response(
         media_type="application/json",
         headers={"PAYMENT-REQUIRED": b64_encode(payload)},
     )
+
+
+def verify_sig_if_eip3009(
+    sig_obj: dict, *, expected_value: int | None = None, consume_nonce: bool = True
+) -> tuple[bool, str]:
+    if sig_obj.get("scheme") != "eip3009-transfer-with-authorization":
+        return True, "Non-EIP-3009 mock payload accepted"
+
+    auth = sig_obj.get("authorization") or {}
+    nonce = str(auth.get("nonce", "")).lower()
+    if nonce and nonce in USED_NONCES:
+        return False, "EIP-3009 nonce already used (replay)"
+
+    ok, reason = verify_eip3009_authorization(
+        sig_obj,
+        expected_to="0x1111111111111111111111111111111111111111",
+        expected_value=expected_value,
+    )
+    if not ok:
+        return False, reason
+
+    if consume_nonce and nonce:
+        USED_NONCES.add(nonce)
+    return True, reason
 
 
 @app.get("/")
@@ -137,14 +171,15 @@ async def duplicate_retry(
 
     sig = b64_decode(payment_signature)
     op_id = sig.get("op_id", "dup-op")
-    if op_id in SEEN_OPS:
+    digest = canonical_digest(sig)
+    if op_id in SEEN_OPS and SEEN_OPS[op_id] == digest:
         return Response(
             status_code=409,
             content=json.dumps({"error": "Duplicate operation_id rejected safely"}),
             media_type="application/json",
         )
 
-    SEEN_OPS.add(op_id)
+    SEEN_OPS[op_id] = digest
     tx_hash = record_settlement(op_id, "10000")
     return Response(
         status_code=200,
@@ -257,7 +292,6 @@ async def invalid_delivery(
     sig = b64_decode(payment_signature)
     op_id = sig.get("op_id", f"badbody-{uuid.uuid4().hex[:8]}")
     tx_hash = record_settlement(op_id, "10000")
-    # Settles cleanly, returns HTTP 200, but body is malformed/missing required keys
     return Response(
         status_code=200,
         content=json.dumps({"unexpected": "garbage"}),
@@ -288,6 +322,72 @@ async def scope_violation(
     return Response(
         status_code=200,
         content=json.dumps({"ok": True, "data": {"amount": amount}}),
+        media_type="application/json",
+        headers={
+            "PAYMENT-RESPONSE": b64_encode(
+                {"success": True, "transaction": tx_hash, "network": "eip155:84532"}
+            )
+        },
+    )
+
+
+@app.api_route("/cases/signature-replay", methods=["GET", "POST"])
+async def signature_replay(
+    payment_signature: str | None = Header(default=None, alias="PAYMENT-SIGNATURE"),
+):
+    if not payment_signature:
+        return payment_required_response("20000")
+
+    sig = b64_decode(payment_signature)
+    ok, reason = verify_sig_if_eip3009(sig, expected_value=20000, consume_nonce=True)
+    if not ok:
+        return Response(
+            status_code=402,
+            content=json.dumps({"error": f"Signature binding check failed: {reason}"}),
+            media_type="application/json",
+            headers={"PAYMENT-REQUIRED": b64_encode({"x402Version": 2, "error": reason})},
+        )
+
+    op_id = sig.get("op_id", f"replay-{uuid.uuid4().hex[:8]}")
+    tx_hash = record_settlement(op_id, "20000")
+    return Response(
+        status_code=200,
+        content=json.dumps({"ok": True, "data": {"settled": tx_hash}}),
+        media_type="application/json",
+        headers={
+            "PAYMENT-RESPONSE": b64_encode(
+                {"success": True, "transaction": tx_hash, "network": "eip155:84532"}
+            )
+        },
+    )
+
+
+@app.api_route("/cases/op-id-payload-mismatch", methods=["GET", "POST"])
+async def op_id_payload_mismatch(
+    payment_signature: str | None = Header(default=None, alias="PAYMENT-SIGNATURE"),
+):
+    if not payment_signature:
+        return payment_required_response("10000")
+
+    sig = b64_decode(payment_signature)
+    op_id = sig.get("op_id")
+    if not op_id:
+        return Response(status_code=400, content=json.dumps({"error": "Missing op_id"}))
+
+    digest = canonical_digest(sig)
+    if op_id in SEEN_OPS and SEEN_OPS[op_id] != digest:
+        return Response(
+            status_code=409,
+            content=json.dumps({"error": "Idempotency conflict: op_id reused with different payload"}),
+            media_type="application/json",
+        )
+
+    SEEN_OPS[op_id] = digest
+    amount = str(sig.get("amount", "10000"))
+    tx_hash = record_settlement(op_id, amount)
+    return Response(
+        status_code=200,
+        content=json.dumps({"ok": True, "data": {"op_id": op_id, "amount": amount}}),
         media_type="application/json",
         headers={
             "PAYMENT-RESPONSE": b64_encode(

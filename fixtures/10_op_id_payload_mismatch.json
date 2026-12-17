@@ -1,0 +1,13 @@
+{
+  "id": "10_op_id_payload_mismatch",
+  "name": "Reusing an op_id with a different payload is rejected rather than silently deduplicated",
+  "route": "/cases/op-id-payload-mismatch",
+  "check": "op_id_payload_mismatch",
+  "amount": "10000",
+  "conflicting_amount": "20000",
+  "expected": {
+    "protocol": "PASS",
+    "settlement": "N/A",
+    "delivery": "N/A"
+  }
+}
