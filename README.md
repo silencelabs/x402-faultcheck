@@ -9,7 +9,7 @@ A lightweight failure-path conformance harness for x402 payment flows. It runs r
 
 Install dependencies:
 ```bash
-pip install fastapi uvicorn httpx rich
+pip install fastapi uvicorn httpx rich eth-account
 ```
 
 Start the mock server in terminal 1:
@@ -19,7 +19,7 @@ uvicorn src.mock_server:app --reload --port 8000
 
 Run the conformance suite in terminal 2:
 ```bash
-python src/runner.py --target [http://127.0.0.1:8000](http://127.0.0.1:8000) --json-out report.json
+python src/runner.py --target http://127.0.0.1:8000 --signer eip3009 --json-out report.json
 ```
 
 

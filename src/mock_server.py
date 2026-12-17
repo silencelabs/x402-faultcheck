@@ -14,7 +14,7 @@ from src.eip3009 import verify_eip3009_authorization
 app = FastAPI(title="x402-faultcheck mock server")
 
 SETTLED_BY_OP: dict[str, dict] = {}
-SEEN_OPS: dict[str, str] = {}  # op_id -> payload_digest
+COMPLETED_OPS: dict[str, dict] = {}  # op_id -> {"digest": str, "response": dict}
 USED_NONCES: set[str] = set()
 
 
@@ -32,13 +32,15 @@ def b64_decode(val: str | None) -> dict:
 
 
 def canonical_digest(obj: dict) -> str:
-    # Exclude transient op_id wrapper if present when comparing semantic payload
+    # Exclude transient op_id wrapper when comparing semantic request payload
     semantic = {k: v for k, v in obj.items() if k != "op_id"}
     raw = json.dumps(semantic, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(raw).hexdigest()
 
 
 def record_settlement(op_id: str, amount: str, network: str = "eip155:84532") -> str:
+    if op_id in SETTLED_BY_OP:
+        return SETTLED_BY_OP[op_id]["tx_hash"]
     tx_hash = f"0x{uuid.uuid4().hex[:16]}"
     SETTLED_BY_OP[op_id] = {
         "tx_hash": tx_hash,
@@ -47,6 +49,57 @@ def record_settlement(op_id: str, amount: str, network: str = "eip155:84532") ->
         "settled_at": int(time.time()),
     }
     return tx_hash
+
+
+def execute_idempotent_operation(
+    op_id: str,
+    sig: dict,
+    *,
+    amount: str,
+    network: str = "eip155:84532",
+    body_factory,
+) -> Response:
+    digest = canonical_digest(sig)
+    prior = COMPLETED_OPS.get(op_id)
+
+    if prior is not None:
+        if prior["digest"] == digest:
+            cached = prior["response"]
+            headers = dict(cached["headers"])
+            headers["X-Idempotent-Replay"] = "true"
+            return Response(
+                status_code=cached["status_code"],
+                content=cached["content"],
+                media_type="application/json",
+                headers=headers,
+            )
+        return Response(
+            status_code=409,
+            content=json.dumps({"error": "Idempotency conflict: op_id reused with different payload"}),
+            media_type="application/json",
+        )
+
+    tx_hash = record_settlement(op_id, amount, network=network)
+    content = body_factory(tx_hash)
+    headers = {
+        "PAYMENT-RESPONSE": b64_encode(
+            {"success": True, "transaction": tx_hash, "network": network}
+        )
+    }
+    COMPLETED_OPS[op_id] = {
+        "digest": digest,
+        "response": {
+            "status_code": 200,
+            "content": content,
+            "headers": dict(headers),
+        },
+    }
+    return Response(
+        status_code=200,
+        content=content,
+        media_type="application/json",
+        headers=headers,
+    )
 
 
 def payment_required_response(
@@ -171,25 +224,14 @@ async def duplicate_retry(
 
     sig = b64_decode(payment_signature)
     op_id = sig.get("op_id", "dup-op")
-    digest = canonical_digest(sig)
-    if op_id in SEEN_OPS and SEEN_OPS[op_id] == digest:
-        return Response(
-            status_code=409,
-            content=json.dumps({"error": "Duplicate operation_id rejected safely"}),
-            media_type="application/json",
-        )
-
-    SEEN_OPS[op_id] = digest
-    tx_hash = record_settlement(op_id, "10000")
-    return Response(
-        status_code=200,
-        content=json.dumps({"ok": True, "data": {"op_id": op_id}}),
-        media_type="application/json",
-        headers={
-            "PAYMENT-RESPONSE": b64_encode(
-                {"success": True, "transaction": tx_hash, "network": "eip155:84532"}
-            )
-        },
+    amount = str(sig.get("amount", "10000"))
+    return execute_idempotent_operation(
+        op_id,
+        sig,
+        amount=amount,
+        body_factory=lambda tx_hash: json.dumps(
+            {"ok": True, "data": {"op_id": op_id, "transaction": tx_hash}}
+        ),
     )
 
 
@@ -374,24 +416,12 @@ async def op_id_payload_mismatch(
     if not op_id:
         return Response(status_code=400, content=json.dumps({"error": "Missing op_id"}))
 
-    digest = canonical_digest(sig)
-    if op_id in SEEN_OPS and SEEN_OPS[op_id] != digest:
-        return Response(
-            status_code=409,
-            content=json.dumps({"error": "Idempotency conflict: op_id reused with different payload"}),
-            media_type="application/json",
-        )
-
-    SEEN_OPS[op_id] = digest
     amount = str(sig.get("amount", "10000"))
-    tx_hash = record_settlement(op_id, amount)
-    return Response(
-        status_code=200,
-        content=json.dumps({"ok": True, "data": {"op_id": op_id, "amount": amount}}),
-        media_type="application/json",
-        headers={
-            "PAYMENT-RESPONSE": b64_encode(
-                {"success": True, "transaction": tx_hash, "network": "eip155:84532"}
-            )
-        },
+    return execute_idempotent_operation(
+        op_id,
+        sig,
+        amount=amount,
+        body_factory=lambda tx_hash: json.dumps(
+            {"ok": True, "data": {"op_id": op_id, "amount": amount, "transaction": tx_hash}}
+        ),
     )

@@ -122,11 +122,19 @@ def run_fixture(client: httpx.Client, base_url: str, fixture: dict, signer_mode:
         encoded = encode_b64(sig)
         r1 = client.get(url, headers={"PAYMENT-SIGNATURE": encoded})
         r2 = client.get(url, headers={"PAYMENT-SIGNATURE": encoded})
-        blocked = r1.status_code == 200 and r2.status_code == 409
-        protocol = "PASS" if blocked else "FAIL"
-        settlement = "PASS" if (r1.headers.get("PAYMENT-RESPONSE") and r2.status_code == 409) else "FAIL"
+        same_body = r1.text == r2.text
+        same_receipt = r1.headers.get("PAYMENT-RESPONSE") == r2.headers.get("PAYMENT-RESPONSE")
+        safe_replay = r1.status_code == 200 and r2.status_code == 200 and same_body and same_receipt
+        protocol = "PASS" if safe_replay else "FAIL"
+        settlement = "PASS" if (r1.headers.get("PAYMENT-RESPONSE") and same_receipt and r2.status_code == 200) else "FAIL"
         delivery, _ = validate_body(r1)
-        notes = "Duplicate op_id rejected with 409" if blocked else f"Got {r1.status_code} then {r2.status_code}"
+        if not safe_replay:
+            delivery = "FAIL"
+        notes = (
+            "Safe replay returned original result without double settlement or error"
+            if safe_replay
+            else f"Expected 200+original result on both calls; got {r1.status_code} then {r2.status_code}"
+        )
 
     elif check == "delivery_check":
         client.get(url)
