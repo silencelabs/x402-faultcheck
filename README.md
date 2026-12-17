@@ -10,6 +10,7 @@ A lightweight failure-path conformance harness for x402 payment flows. It runs r
 Install dependencies:
 ```bash
 pip install fastapi uvicorn httpx rich
+```
 
 Start the mock server in terminal 1:
 ```bash
@@ -21,20 +22,20 @@ Run the conformance suite in terminal 2:
 python src/runner.py --target [http://127.0.0.1:8000](http://127.0.0.1:8000) --json-out report.json
 ```
 
-## Result States
+
+### Result States
 Each case is evaluated across three separate boundaries (Protocol, Settlement, Delivery):
 
-PASS — Expected behavior verified at this boundary.
-
-FAIL — Incorrect or missing behavior observed.
-
-INDETERMINATE — Insufficient evidence to determine outcome (e.g., timeout after submit).
-
-N/A — Boundary was intentionally not reached (e.g., expired or over-cap auth rejected before settlement).
+| Result State | Meaning |
+| :--- | :--- |
+| `PASS`| Expected behavior verified at this boundary. |
+| `FAIL` | Incorrect or missing behavior observed. |
+| `INDETERMINATE` | Insufficient evidence to determine outcome (e.g., timeout after submit). |
+| `N/A` | Boundary was intentionally not reached (e.g., expired or over-cap auth rejected before settlement). |
 
 The Contract column shows MATCH when the observed boundary states equal the fixture's expected block, or DRIFT otherwise.
 
-## Included Scenarios
+### Included Scenarios
 
 | Fixture | What It Tests |
 | :--- | :--- |
